@@ -7,38 +7,39 @@ import (
 	"github.com/zero-color/pm"
 )
 
+// Mutexer runs f at most once successfully per de-duplicate key.
 type Mutexer interface {
 	RunInTx(ctx context.Context, deduplicateKey string, f func() error) error
 }
 
-// SubscriptionInterceptor process only the first event and discards the others with the same de-duplicate key.
-// To make this interceptor work, you need to set the de-duplicate key in the attributes when publishing message like below.
-// If the key is not set, messageID will be used as the de-duplicate key.
+// SubscriptionInterceptor processes only the first message with a given de-duplicate key and discards the others.
+// The de-duplicate key is read from the DefaultDeduplicateKey attribute (see WithCustomDeduplicateKey),
+// falling back to the message ID when the attribute isn't set.
 //
-// // publisher
-// msg := pubsub.Message{Data: []byte("something"), Attributes: map[string]string{pm_effectively_once.DeduplicateKey: "unique-key"}}
-// pubsub.Topic{}.Publish(ctx, msg)
+//	// publisher
+//	publisher.Publish(ctx, &pubsub.Message{
+//		Data:       []byte("something"),
+//		Attributes: map[string]string{pm_effectively_once.DefaultDeduplicateKey: "unique-key"},
+//	})
 //
-// // subscriber
-// pubsubSubscriber := pm.NewSubscriber(
-//
-//		pubsubClient,
+//	// subscriber
+//	subscriber := pm.NewSubscriber(
 //		pm.WithSubscriptionInterceptor(
-//			pm_effectively_once.SubscriptionInterceptor(pm_effectively_once.NewRedisMutexer(redisClient)),
+//			pm_effectively_once.SubscriptionInterceptor(pm_effectively_once.NewRedisMutexer(redisClient, "dedup", time.Hour)),
 //		),
 //	)
-func SubscriptionInterceptor(mutexer Mutexer, opt ...Option) pm.SubscriptionInterceptor {
-	opts := options{
+func SubscriptionInterceptor(mutexer Mutexer, opts ...Option) pm.SubscriptionInterceptor {
+	o := options{
 		deduplicateKey: DefaultDeduplicateKey,
 	}
-	for _, o := range opt {
-		o(&opts)
+	for _, opt := range opts {
+		opt(&o)
 	}
 	return func(_ *pm.SubscriptionInfo, next pm.MessageHandler) pm.MessageHandler {
 		return func(ctx context.Context, m *pubsub.Message) error {
 			deduplicateKey := m.ID
 			// when we find the deduplicateKey in the attributes, we prioritise it.
-			if keyInAttrs, ok := m.Attributes[DefaultDeduplicateKey]; ok {
+			if keyInAttrs, ok := m.Attributes[o.deduplicateKey]; ok {
 				deduplicateKey = keyInAttrs
 			}
 			return mutexer.RunInTx(ctx, deduplicateKey, func() error {

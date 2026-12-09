@@ -2,13 +2,13 @@ package pm
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
 	"cloud.google.com/go/pubsub/v2"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
-	"golang.org/x/sync/errgroup"
 	"google.golang.org/api/support/bundler"
 )
 
@@ -19,11 +19,12 @@ func TestBatchError_Error(t *testing.T) {
 		want string
 	}{
 		{
-			name: "returns error string",
+			name: "returns error string sorted by message id",
 			b: map[string]error{
+				"2": errors.New("error 2"),
 				"1": errors.New("error 1"),
 			},
-			want: "error 1 for message '1'",
+			want: "error 1 for message '1', error 2 for message '2'",
 		},
 	}
 	for _, tt := range tests {
@@ -55,16 +56,18 @@ func Test_MessageBatchHandler(t *testing.T) {
 			return nil
 		}, batchConfig)
 
-		eg := errgroup.Group{}
-		eg.Go(func() error {
-			return msgHandler(t.Context(), &pubsub.Message{})
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if err := msgHandler(t.Context(), &pubsub.Message{}); err != nil {
+				t.Errorf("Error() = %v, want %v", err, nil)
+			}
 		})
-		eg.Go(func() error {
-			return msgHandler(t.Context(), &pubsub.Message{})
+		wg.Go(func() {
+			if err := msgHandler(t.Context(), &pubsub.Message{}); err != nil {
+				t.Errorf("Error() = %v, want %v", err, nil)
+			}
 		})
-		if err := eg.Wait(); err != nil {
-			t.Errorf("Error() = %v, want %v", err, nil)
-		}
+		wg.Wait()
 	})
 
 	t.Run("all message handlers receive error", func(t *testing.T) {
@@ -82,22 +85,18 @@ func Test_MessageBatchHandler(t *testing.T) {
 			return errors.New("error")
 		}, batchConfig)
 
-		eg := errgroup.Group{}
-		eg.Go(func() error {
+		var wg sync.WaitGroup
+		wg.Go(func() {
 			if err := msgHandler(t.Context(), &pubsub.Message{}); err == nil {
 				t.Errorf("Error() = %v, want %v", err, expectedError)
 			}
-			return nil
 		})
-		eg.Go(func() error {
+		wg.Go(func() {
 			if err := msgHandler(t.Context(), &pubsub.Message{}); err == nil {
 				t.Errorf("Error() = %v, want %v", err, expectedError)
 			}
-			return nil
 		})
-		if err := eg.Wait(); err != nil {
-			t.Errorf("Error() = %v, want %v", err, nil)
-		}
+		wg.Wait()
 	})
 
 	t.Run("specific message handlers receive error", func(t *testing.T) {
@@ -115,26 +114,22 @@ func Test_MessageBatchHandler(t *testing.T) {
 			return BatchError{"1": wantErr}
 		}, batchConfig)
 
-		eg := errgroup.Group{}
-		eg.Go(func() error {
+		var wg sync.WaitGroup
+		wg.Go(func() {
 			if err := msgHandler(t.Context(), &pubsub.Message{ID: "1"}); err != wantErr {
 				t.Errorf("Error() = %v, want %v", err, wantErr)
 			}
-			return nil
 		})
-		eg.Go(func() error {
+		wg.Go(func() {
 			if err := msgHandler(t.Context(), &pubsub.Message{ID: "2"}); err != nil {
 				t.Errorf("Error() = %v, want %v", err, nil)
 			}
-			return nil
 		})
-		if err := eg.Wait(); err != nil {
-			t.Errorf("Error() = %v, want %v", err, nil)
-		}
+		wg.Wait()
 	})
 }
 
-func Test_newMessageBatchHandleScheduler(t *testing.T) {
+func Test_newBundler(t *testing.T) {
 	t.Parallel()
 
 	testHanlder := func(messages []*pubsub.Message) error {
@@ -151,7 +146,7 @@ func Test_newMessageBatchHandleScheduler(t *testing.T) {
 		wantBundler *bundler.Bundler
 	}{
 		{
-			name: "initialize messageBatchHandleScheduler with default config",
+			name: "initialize bundler with default config",
 			args: args{handler: testHanlder, config: BatchMessageHandlerConfig{}},
 			wantBundler: &bundler.Bundler{
 				DelayThreshold:       DefaultMessageBatchHandlerConfig.DelayThreshold,
@@ -163,7 +158,7 @@ func Test_newMessageBatchHandleScheduler(t *testing.T) {
 			},
 		},
 		{
-			name: "initialize messageBatchHandleScheduler with custom config",
+			name: "initialize bundler with custom config",
 			args: args{
 				handler: testHanlder,
 				config: BatchMessageHandlerConfig{
@@ -186,9 +181,9 @@ func Test_newMessageBatchHandleScheduler(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := newMessageBatchHandleScheduler(tt.args.handler, tt.args.config)
-			if diff := cmp.Diff(got.bundler, tt.wantBundler, cmpopts.IgnoreUnexported(bundler.Bundler{})); diff != "" {
-				t.Errorf("newMessageBatchHandleScheduler() = (-want +got):\n%s", diff)
+			got := newBundler(tt.args.handler, tt.args.config)
+			if diff := cmp.Diff(got, tt.wantBundler, cmpopts.IgnoreUnexported(bundler.Bundler{})); diff != "" {
+				t.Errorf("newBundler() = (-got +want):\n%s", diff)
 			}
 		})
 	}

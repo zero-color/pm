@@ -42,16 +42,16 @@ DATASTORE_EMULATOR_HOST=localhost:8081 \
 ### Core Components
 
 **Publisher (`publisher.go`)**
-- Wraps `pubsub.Client` to provide middleware-based message publishing
-- Applies `PublishInterceptor` middleware in reverse order (like onion layers)
+- Publishes to a given `*pubsub.Publisher` through the `PublishInterceptor` chain (it holds no client)
+- Builds the interceptor chain once in `NewPublisher`, in reverse order (like onion layers)
 - The actual publish operation happens in the innermost layer
 
 **Subscriber (`subscriber.go`)**
 - Manages multiple pull subscriptions with their associated handlers
 - Uses `HandleSubscriptionFunc` to register individual handlers or `HandleSubscriptionFuncMap` for batch registration
-- `Run()` starts all registered subscriptions in separate goroutines
+- `Run(ctx)` receives from all registered subscriptions and blocks until they stop (cancel `ctx` to stop); it returns their errors joined
 - Applies `SubscriptionInterceptor` middleware in reverse order around each message handler
-- Thread-safe registration using RWMutex
+- Thread-safe registration using a mutex
 
 **Batch Handler (`subscriber_batch.go`)**
 - Implements `NewBatchMessageHandler` for efficient batch message processing
@@ -88,21 +88,22 @@ Middleware is organized in `middleware/` directory:
 - `pm_recovery/`: Panic recovery with stack trace logging
 - `logging/pm_zap/`: Zap logger integration for subscription logging
 - `logging/pm_logrus/`: Logrus logger integration for subscription logging
+- `logging/pm_slog/`: slog integration for subscription logging
 
 Each middleware package typically exports either `PublishInterceptor()` or `SubscriptionInterceptor()` functions.
 
 ### Key Design Patterns
 
 1. **Interceptor Chaining**: Interceptors are applied in reverse order so that the first registered middleware is the outermost layer of the "onion"
-2. **Options Pattern**: Both `Publisher` and `Subscriber` use functional options (`PublisherOption`, `SubscriberOption`)
+2. **Options Pattern**: Options are plain function types (`PublisherOption`, `SubscriberOption`, and `Option` in each middleware package)
 3. **Batch Processing**: Batch handler uses Google's bundler for efficient message aggregation with configurable thresholds
 4. **Error Handling**: `BatchError` map type allows per-message error tracking in batch operations
-5. **Thread Safety**: Subscriber uses RWMutex for concurrent access to subscription handlers map
+5. **Thread Safety**: Subscriber guards its subscription handlers map with a mutex
 
 ## Development Notes
 
 - The library requires Go 1.27 or later
-- Core tests use `pstest` for in-memory Pub/Sub testing (no external dependencies)
+- Core tests use `pstest` for in-memory Pub/Sub testing (no external dependencies); the helpers live in `testserver_test.go`
 - Middleware tests for `pm_effectively_once` require Datastore emulator and Redis (via Docker)
 - The `pm_effectively_once` middleware requires either Redis, Datastore, or can use in-memory storage for deduplication
 - When writing new middleware, follow the interceptor function signature pattern for type safety

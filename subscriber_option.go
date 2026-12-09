@@ -4,14 +4,13 @@ type subscriberOptions struct {
 	subscriptionInterceptors []SubscriptionInterceptor
 }
 
-// SubscriberOption is a option to change subscriber configuration.
-type SubscriberOption interface {
-	apply(*subscriberOptions)
-}
+// SubscriberOption configures a Subscriber.
+type SubscriberOption func(*subscriberOptions)
 
-// WithSubscriptionInterceptor sets subscriber interceptors.
+// WithSubscriptionInterceptor sets subscription interceptors.
+// The first interceptor is the outermost one.
 func WithSubscriptionInterceptor(interceptors ...SubscriptionInterceptor) SubscriberOption {
-	return optionFunc[subscriberOptions](func(so *subscriberOptions) {
-		so.subscriptionInterceptors = interceptors
-	})
+	return func(o *subscriberOptions) {
+		o.subscriptionInterceptors = interceptors
+	}
 }

@@ -27,7 +27,7 @@ import (
 	"syscall"
 	"time"
 
-	"cloud.google.com/go/pubsub"
+	"cloud.google.com/go/pubsub/v2"
 	"github.com/zero-color/pm"
 	"github.com/zero-color/pm/middleware/logging/pm_zap"
 	"github.com/zero-color/pm/middleware/pm_attributes"
@@ -38,35 +38,31 @@ import (
 
 func main() {
 	logger, _ := zap.NewProduction()
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	pubsubClient, err := pubsub.NewClient(ctx, "pm-example")
 	if err != nil {
 		logger.Fatal("initialize pubsub client failed", zap.Error(err))
 	}
 	defer pubsubClient.Close()
 
-	pubsubPublisher := pm.NewPublisher(
-		pubsubClient,
+	publisher := pm.NewPublisher(
 		pm.WithPublishInterceptor(
 			pm_attributes.PublishInterceptor(map[string]string{"key": "value"}),
 		),
 	)
 
-	pubsubSubscriber := pm.NewSubscriber(
-		pubsubClient,
+	subscriber := pm.NewSubscriber(
 		pm.WithSubscriptionInterceptor(
 			pm_zap.SubscriptionInterceptor(logger),
 			pm_autoack.SubscriptionInterceptor(),
 			pm_recovery.SubscriptionInterceptor(pm_recovery.WithDebugRecoveryHandler()),
 		),
 	)
-	defer pubsubSubscriber.Close()
-
-	sub := pubsubClient.Subscription("example-topic-sub")
-	batchSub := pubsubClient.Subscription("example-topic-batch-sub")
-	err = pubsubSubscriber.HandleSubscriptionFuncMap(map[*pubsub.Subscription]pm.MessageHandler{
-		sub: exampleSubscriptionHandler,
-		batchSub: pm.NewBatchMessageHandler(exampleSubscriptionBatchHandler, pm.BatchMessageHandlerConfig{
+	err = subscriber.HandleSubscriptionFuncMap(map[*pubsub.Subscriber]pm.MessageHandler{
+		pubsubClient.Subscriber("example-topic-sub"): exampleSubscriptionHandler,
+		pubsubClient.Subscriber("example-topic-batch-sub"): pm.NewBatchMessageHandler(exampleSubscriptionBatchHandler, pm.BatchMessageHandlerConfig{
 			DelayThreshold:    100 * time.Millisecond,
 			CountThreshold:    1000,
 			ByteThreshold:     1e6,
@@ -77,20 +73,12 @@ func main() {
 		logger.Fatal("register subscription failed", zap.Error(err))
 	}
 
-	pubsubSubscriber.Run(ctx)
-	defer pubsubSubscriber.Close()
+	publisher.Publish(ctx, pubsubClient.Publisher("example-topic"), &pubsub.Message{Data: []byte("test")})
 
-	pubsubPublisher.Publish(
-		ctx,
-		pubsubPublisher.Topic("example-topic"),
-		&pubsub.Message{
-			Data: []byte("test"),
-		},
-	)
-
-	c := make(chan os.Signal, 1)
-	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
-	<-c
+	// Run blocks until ctx is canceled by a signal.
+	if err := subscriber.Run(ctx); err != nil {
+		logger.Fatal("subscription failed", zap.Error(err))
+	}
 }
 
 func exampleSubscriptionHandler(ctx context.Context, m *pubsub.Message) error {
@@ -117,7 +105,9 @@ func exampleSubscriptionBatchHandler(messages []*pubsub.Message) error {
 			fmt.Println(dataStr)
 		}
 	}
-
+	if len(batchErr) == 0 {
+		return nil
+	}
 	return batchErr
 }
 ```
@@ -143,7 +133,7 @@ pm comes equipped with an optional middleware packages named `pm_*`.
 | [Logging - Zap](https://pkg.go.dev/github.com/zero-color/pm/middleware/logging/pm_zap#SubscriptionInterceptor)        | Emit an informative zap log when subscription processing finish          |
 | [Logging - Logrus](https://pkg.go.dev/github.com/zero-color/pm/middleware/logging/pm_logrus#SubscriptionInterceptor) | Emit an informative logrus log when subscription processing finish       |
 | [Logging - Slog](https://pkg.go.dev/github.com/zero-color/pm/middleware/logging/pm_slog#SubscriptionInterceptor)     | Emit an informative slog log when subscription processing finish         |
-| [Recovery](https://pkg.go.dev/github.com/zero-color/pm/middleware#SubscriptionInterceptor)                | Gracefully recover from panics and prints the stack trace when subscribe |
+| [Recovery](https://pkg.go.dev/github.com/zero-color/pm/middleware/pm_recovery#SubscriptionInterceptor)                | Gracefully recover from panics and prints the stack trace when subscribe |
 
 #### Custom Middleware
 
@@ -152,9 +142,9 @@ pm middleware is just wrapping publishing / subscribing process which means you 
 ```go
 func MyPublishInterceptor(attrs map[string]string) pm.PublishInterceptor {
 	return func (next pm.MessagePublisher) pm.MessagePublisher {
-		return func (ctx context.Context, topic *pubsub.Topic, m *pubsub.Message) *pubsub.PublishResult {
+		return func (ctx context.Context, publisher *pubsub.Publisher, m *pubsub.Message) *pubsub.PublishResult {
 			// do something before publishing 
-			result := next(ctx, topic, m)
+			result := next(ctx, publisher, m)
 			// do something after publishing 
 			return result
 		}

@@ -18,7 +18,9 @@ func TestSubscriptionInterceptor(t *testing.T) {
 	t.Run("recovers with default recovery handler", func(t *testing.T) {
 		t.Parallel()
 		interceptor := SubscriptionInterceptor()
-		_ = interceptor(&pm.SubscriptionInfo{}, next)(t.Context(), &pubsub.Message{})
+		if err := interceptor(&pm.SubscriptionInfo{}, next)(t.Context(), &pubsub.Message{}); err == nil {
+			t.Error("A recovered panic is expected to be returned as an error")
+		}
 	})
 
 	t.Run("recovers with custom recovery handler", func(t *testing.T) {

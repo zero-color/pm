@@ -7,38 +7,33 @@ import (
 	"cloud.google.com/go/pubsub/v2"
 )
 
-// MessagePublisher defines the message publisher invoked by PublishInterceptor to complete the normal
-// message publishment.
-type MessagePublisher = func(ctx context.Context, topic *pubsub.Publisher, m *pubsub.Message) *pubsub.PublishResult
+// MessagePublisher publishes a message. PublishInterceptor wraps it to intercept publishing.
+type MessagePublisher = func(ctx context.Context, publisher *pubsub.Publisher, m *pubsub.Message) *pubsub.PublishResult
 
 // PublishInterceptor provides a hook to intercept the execution of a publishment.
 type PublishInterceptor = func(next MessagePublisher) MessagePublisher
 
-// Publisher represents a wrapper of Pub/Sub client focusing on publishment.
+// Publisher publishes messages through the configured interceptors.
 type Publisher struct {
-	opts *publisherOptions
-	*pubsub.Client
+	publish MessagePublisher
 }
 
 // NewPublisher initializes new Publisher.
-func NewPublisher(pubsubClient *pubsub.Client, opt ...PublisherOption) *Publisher {
-	opts := publisherOptions{}
-	for _, o := range opt {
-		o.apply(&opts)
+func NewPublisher(opts ...PublisherOption) *Publisher {
+	var o publisherOptions
+	for _, opt := range opts {
+		opt(&o)
 	}
-	return &Publisher{
-		&opts,
-		pubsubClient,
+	publish := MessagePublisher(publish)
+	for _, interceptor := range slices.Backward(o.publishInterceptors) {
+		publish = interceptor(publish)
 	}
+	return &Publisher{publish: publish}
 }
 
-// Publish publishes Pub/Sub message with applying middlewares
+// Publish publishes the message with the given publisher, applying the interceptors.
 func (p *Publisher) Publish(ctx context.Context, publisher *pubsub.Publisher, m *pubsub.Message) *pubsub.PublishResult {
-	last := publish
-	for _, interceptor := range slices.Backward(p.opts.publishInterceptors) {
-		last = interceptor(last)
-	}
-	return last(ctx, publisher, m)
+	return p.publish(ctx, publisher, m)
 }
 
 func publish(ctx context.Context, publisher *pubsub.Publisher, m *pubsub.Message) *pubsub.PublishResult {
