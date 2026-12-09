@@ -2,102 +2,91 @@ package pm
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log"
+	"maps"
 	"slices"
 	"sync"
 
 	"cloud.google.com/go/pubsub/v2"
-	"golang.org/x/sync/errgroup"
 )
 
-// Subscriber represents a wrapper of Pub/Sub client mainly focusing on pull subscription.
+// MessageHandler handles a message. SubscriptionInterceptor wraps it to intercept message handling.
+type MessageHandler = func(ctx context.Context, m *pubsub.Message) error
+
+// Subscriber runs pull subscriptions, handling their messages through the configured interceptors.
 type Subscriber struct {
-	mu                   sync.RWMutex
-	opts                 *subscriberOptions
-	pubsubClient         *pubsub.Client
-	subscriptionHandlers map[string]*subscriptionHandler
-	cancel               context.CancelFunc
+	opts     subscriberOptions
+	mu       sync.Mutex
+	handlers map[string]subscriptionHandler
 }
 
 type subscriptionHandler struct {
 	subscription *pubsub.Subscriber
-	handleFunc   MessageHandler
+	handle       MessageHandler
 }
-
-// MessageHandler defines the message handler invoked by SubscriptionInterceptor to complete the normal
-// message handling.
-type MessageHandler = func(ctx context.Context, m *pubsub.Message) error
 
 // NewSubscriber initializes new Subscriber.
-func NewSubscriber(pubsubClient *pubsub.Client, opt ...SubscriberOption) *Subscriber {
-	opts := subscriberOptions{}
-	for _, o := range opt {
-		o.apply(&opts)
+func NewSubscriber(opts ...SubscriberOption) *Subscriber {
+	s := &Subscriber{handlers: map[string]subscriptionHandler{}}
+	for _, opt := range opts {
+		opt(&s.opts)
 	}
-	return &Subscriber{
-		opts:                 &opts,
-		pubsubClient:         pubsubClient,
-		subscriptionHandlers: map[string]*subscriptionHandler{},
-	}
+	return s
 }
 
-// HandleSubscriptionFunc registers subscription handler for the given id's subscription.
+// HandleSubscriptionFunc registers the handler for the subscription.
+// It returns an error if a handler for the subscription is already registered.
 func (s *Subscriber) HandleSubscriptionFunc(subscription *pubsub.Subscriber, f MessageHandler) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, ok := s.subscriptionHandlers[subscription.ID()]; ok {
-		return fmt.Errorf("handler for subscription '%s' is already registered", subscription.ID())
+	id := subscription.ID()
+	if _, ok := s.handlers[id]; ok {
+		return fmt.Errorf("handler for subscription '%s' is already registered", id)
 	}
-	s.subscriptionHandlers[subscription.ID()] = &subscriptionHandler{
-		subscription: subscription,
-		handleFunc:   f,
-	}
+	s.handlers[id] = subscriptionHandler{subscription: subscription, handle: f}
 	return nil
 }
 
 // HandleSubscriptionFuncMap registers multiple subscription handlers at once.
 func (s *Subscriber) HandleSubscriptionFuncMap(funcMap map[*pubsub.Subscriber]MessageHandler) error {
-	eg := errgroup.Group{}
+	var errs []error
 	for sub, f := range funcMap {
-		eg.Go(func() error {
-			return s.HandleSubscriptionFunc(sub, f)
-		})
+		errs = append(errs, s.HandleSubscriptionFunc(sub, f))
 	}
-	return eg.Wait()
+	return errors.Join(errs...)
 }
 
-// Run starts running registered pull subscriptions.
-func (s *Subscriber) Run(ctx context.Context) {
-	ctx, cancel := context.WithCancel(ctx)
-	s.cancel = cancel
+// Run receives messages from all registered subscriptions until ctx is done.
+// It blocks until every subscription stops and returns their errors joined.
+func (s *Subscriber) Run(ctx context.Context) error {
+	s.mu.Lock()
+	handlers := slices.Collect(maps.Values(s.handlers))
+	s.mu.Unlock()
 
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	for _, h := range s.subscriptionHandlers {
-		subscriptionInfo := SubscriptionInfo{
-			SubscriptionID: h.subscription.ID(),
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		errs []error
+	)
+	for _, h := range handlers {
+		info := &SubscriptionInfo{SubscriptionID: h.subscription.ID()}
+		handle := h.handle
+		for _, interceptor := range slices.Backward(s.opts.subscriptionInterceptors) {
+			handle = interceptor(info, handle)
 		}
-		go func() {
-			last := h.handleFunc
-			for _, interceptor := range slices.Backward(s.opts.subscriptionInterceptors) {
-				last = interceptor(&subscriptionInfo, last)
-			}
+		wg.Go(func() {
 			err := h.subscription.Receive(ctx, func(ctx context.Context, m *pubsub.Message) {
-				_ = last(ctx, m)
+				_ = handle(ctx, m)
 			})
 			if err != nil {
-				log.Printf("%+v\n", err)
+				mu.Lock()
+				errs = append(errs, fmt.Errorf("subscription '%s': %w", info.SubscriptionID, err))
+				mu.Unlock()
 			}
-		}()
+		})
 	}
-}
-
-// Close closes running subscriptions gracefully.
-func (s *Subscriber) Close() {
-	if s.cancel != nil {
-		s.cancel()
-	}
+	wg.Wait()
+	return errors.Join(errs...)
 }

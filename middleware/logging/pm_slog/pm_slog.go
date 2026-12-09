@@ -10,8 +10,7 @@
 //
 //	logger := slog.Default()
 //	subscriber := pm.NewSubscriber(
-//		client,
-//		pm.WithSubscriptionInterceptors(
+//		pm.WithSubscriptionInterceptor(
 //			pm_slog.SubscriptionInterceptor(logger),
 //		),
 //	)
@@ -28,65 +27,47 @@ import (
 	pm_logging "github.com/zero-color/pm/middleware/logging"
 )
 
-type ctxLoggerMarker struct{}
+type ctxLoggerKey struct{}
 
-var (
-	ctxLoggerKey = &ctxLoggerMarker{}
-)
-
-// Extract returns the slog.Logger from the context.
-// If no logger is found, it returns the default logger.
+// Extract returns the logger stored in ctx by the interceptor, or slog.Default() if there is none.
 func Extract(ctx context.Context) *slog.Logger {
-	if l, ok := ctx.Value(ctxLoggerKey).(*slog.Logger); ok {
+	if l, ok := ctx.Value(ctxLoggerKey{}).(*slog.Logger); ok {
 		return l
 	}
 	return slog.Default()
 }
 
-// ToContext adds the slog.Logger to the context.
+// ToContext returns a copy of ctx that stores logger.
 func ToContext(ctx context.Context, logger *slog.Logger) context.Context {
-	return context.WithValue(ctx, ctxLoggerKey, logger)
+	return context.WithValue(ctx, ctxLoggerKey{}, logger)
 }
 
 // SubscriptionInterceptor returns a subscription interceptor that optionally logs the subscription process.
-func SubscriptionInterceptor(logger *slog.Logger, opt ...Option) pm.SubscriptionInterceptor {
-	opts := &options{
+// The handler can get the logger, with attributes about the message processing added, by Extract.
+func SubscriptionInterceptor(logger *slog.Logger, opts ...Option) pm.SubscriptionInterceptor {
+	o := options{
 		shouldLog:       pm_logging.DefaultLogDecider,
 		messageProducer: DefaultMessageProducer,
-		timestampFormat: time.RFC3339,
 	}
-	for _, o := range opt {
-		o.apply(opts)
+	for _, opt := range opts {
+		opt(&o)
 	}
 
 	return func(info *pm.SubscriptionInfo, next pm.MessageHandler) pm.MessageHandler {
 		return func(ctx context.Context, m *pubsub.Message) error {
-			startTime := time.Now()
-			newCtx := newLoggerForProcess(ctx, logger, info, startTime, opts.timestampFormat)
+			start := time.Now()
+			args := []any{"pubsub.start_time", start.Format(time.RFC3339)}
+			if d, ok := ctx.Deadline(); ok {
+				args = append(args, "pubsub.deadline", d.Format(time.RFC3339))
+			}
+			args = append(args, "pubsub.subscription_id", info.SubscriptionID)
+			ctx = ToContext(ctx, logger.With(args...))
 
-			err := next(newCtx, m)
-
-			if opts.shouldLog(info, err) {
-				opts.messageProducer(
-					newCtx, fmt.Sprintf("finished processing message '%s'", m.ID),
-					err,
-					time.Since(startTime),
-				)
+			err := next(ctx, m)
+			if o.shouldLog(info, err) {
+				o.messageProducer(ctx, fmt.Sprintf("finished processing message '%s'", m.ID), err, time.Since(start))
 			}
 			return err
 		}
 	}
-}
-
-func newLoggerForProcess(ctx context.Context, logger *slog.Logger, info *pm.SubscriptionInfo, start time.Time, timestampFormat string) context.Context {
-	args := []any{
-		"pubsub.start_time", start.Format(timestampFormat),
-	}
-	if d, ok := ctx.Deadline(); ok {
-		args = append(args, "pubsub.deadline", d.Format(timestampFormat))
-	}
-	args = append(args,
-		"pubsub.subscription_id", info.SubscriptionID,
-	)
-	return ToContext(ctx, logger.With(args...))
 }

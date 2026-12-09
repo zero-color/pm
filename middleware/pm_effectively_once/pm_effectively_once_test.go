@@ -41,3 +41,13 @@ func TestSubscriptionInterceptor(t *testing.T) {
 		}
 	})
 }
+
+func TestSubscriptionInterceptor_customDeduplicateKey(t *testing.T) {
+	mutexer := testMutexer{}
+	interceptor := SubscriptionInterceptor(&mutexer, WithCustomDeduplicateKey("custom_key"))
+	next := func(ctx context.Context, m *pubsub.Message) error { return nil }
+	_ = interceptor(&pm.SubscriptionInfo{}, next)(t.Context(), &pubsub.Message{ID: "messageID", Attributes: map[string]string{"custom_key": "test"}})
+	if got := mutexer.passedDeduplicateKey; got != "test" {
+		t.Errorf("RunInTx() is called with key %v, want %v", got, "test")
+	}
+}

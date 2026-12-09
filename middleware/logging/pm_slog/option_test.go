@@ -17,7 +17,7 @@ func TestWithLogDecider(t *testing.T) {
 		isDecided = true
 		return true
 	}
-	WithLogDecider(customDecider).apply(&opts)
+	WithLogDecider(customDecider)(&opts)
 	opts.shouldLog(nil, nil)
 	if !isDecided {
 		t.Errorf("WithLogDecider() is expected to set custom decider, but it was not set")
@@ -33,7 +33,7 @@ func TestWithMessageProducer(t *testing.T) {
 	customMessageProducer := func(ctx context.Context, msg string, err error, duration time.Duration) {
 		isProduced = true
 	}
-	WithMessageProducer(customMessageProducer).apply(&opts)
+	WithMessageProducer(customMessageProducer)(&opts)
 	opts.messageProducer(nil, "", nil, 0)
 	if !isProduced {
 		t.Errorf("WithMessageProducer() is expected to set custom message producer, but it was not set")

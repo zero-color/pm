@@ -87,3 +87,24 @@ func TestSubscriptionInterceptor(t *testing.T) {
 		})
 	})
 }
+
+func TestSubscriptionInterceptor_handlerLoggerHasFields(t *testing.T) {
+	t.Parallel()
+
+	logger, hook := test.NewNullLogger()
+	handler := SubscriptionInterceptor(logger, WithLogDecider(func(*pm.SubscriptionInfo, error) bool { return false }))(
+		&pm.SubscriptionInfo{SubscriptionID: "test-sub"},
+		func(ctx context.Context, m *pubsub.Message) error {
+			Extract(ctx).Info("in handler")
+			return nil
+		},
+	)
+	_ = handler(t.Context(), &pubsub.Message{ID: "message-id"})
+
+	if got := len(hook.Entries); got != 1 {
+		t.Fatalf("Only 1 log is expected to be emitted, got: %v", got)
+	}
+	if got := hook.Entries[0].Data["pubsub.subscription_id"]; got != "test-sub" {
+		t.Errorf("pubsub.subscription_id field = %v, want %v", got, "test-sub")
+	}
+}

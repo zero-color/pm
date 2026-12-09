@@ -1,11 +1,13 @@
 package pm
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"cloud.google.com/go/pubsub/v2"
@@ -14,45 +16,42 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// BatchError is used to handle error for each message
-// The key is message id
+// BatchError reports errors for individual messages of a batch, keyed by message ID.
+// Messages without an entry are treated as successfully processed.
 type BatchError map[string]error
 
 func (b BatchError) Error() string {
 	errStrings := make([]string, 0, len(b))
-	for messageID, err := range b {
-		errStrings = append(errStrings, fmt.Sprintf("%s for message '%s'", err.Error(), messageID))
+	for _, messageID := range slices.Sorted(maps.Keys(b)) {
+		errStrings = append(errStrings, fmt.Sprintf("%s for message '%s'", b[messageID], messageID))
 	}
 	return strings.Join(errStrings, ", ")
 }
 
-// MessageBatchHandler defines the batch message handler
-// By default, when non-nil error is returned, all messages are processed as error in MessageHandler
-// To handle error for each message, use BatchError
+// MessageBatchHandler handles a batch of messages.
+// A non-nil error fails every message of the batch; return BatchError to fail individual messages.
 type MessageBatchHandler func(messages []*pubsub.Message) error
 
+// BatchMessageHandlerConfig configures batching. Zero fields take their value from DefaultMessageBatchHandlerConfig.
 type BatchMessageHandlerConfig struct {
 	// Process a non-empty batch after this delay has passed.
-	// Defaults to DefaultMessageBatchHandlerConfig.DelayThreshold.
 	DelayThreshold time.Duration
 
 	// Process a batch when it has this many messages.
-	// Defaults to DefaultMessageBatchHandlerConfig.CountThreshold.
 	CountThreshold int
 
 	// Process a batch when its size in bytes reaches this value.
-	// Defaults to DefaultMessageBatchHandlerConfig.ByteThreshold.
 	ByteThreshold int
 
-	// The number of goroutines.
-	// Defaults to DefaultMessageBatchHandlerConfig.NumGoroutines.
+	// The number of batches processed concurrently.
 	NumGoroutines int
 
-	// Defaults to DefaultMessageBatchHandlerConfig.BufferedByteLimit.
+	// The maximum size in bytes of messages waiting to be processed.
 	BufferedByteLimit int
 }
 
-var DefaultMessageBatchHandlerConfig = &BatchMessageHandlerConfig{
+// DefaultMessageBatchHandlerConfig holds the defaults for zero fields of BatchMessageHandlerConfig.
+var DefaultMessageBatchHandlerConfig = BatchMessageHandlerConfig{
 	DelayThreshold: 10 * time.Millisecond,
 	CountThreshold: 100,
 	ByteThreshold:  1e6, // 1MB
@@ -63,97 +62,56 @@ var DefaultMessageBatchHandlerConfig = &BatchMessageHandlerConfig{
 	BufferedByteLimit: 10 * pubsub.MaxPublishRequestBytes,
 }
 
-type messageBatchHandleScheduler struct {
-	mu      sync.RWMutex
-	bundler *bundler.Bundler
-}
-
-// NewBatchMessageHandler initializes MessageHandler for batch message processing with config
-func NewBatchMessageHandler(handler MessageBatchHandler, config BatchMessageHandlerConfig) MessageHandler {
-	return newMessageBatchHandler(handler, config)
-}
-
-func newMessageBatchHandler(handler MessageBatchHandler, config BatchMessageHandlerConfig) MessageHandler {
-	batchScheduler := newMessageBatchHandleScheduler(handler, config)
-	return func(ctx context.Context, msg *pubsub.Message) error {
-		errCh := make(chan error)
-		bm := bundledMessage{msg: msg, err: errCh}
-		if err := batchScheduler.add(&bm); err != nil {
-			return err
-		}
-
-		err := <-errCh
-		return err
-	}
-}
-
-func newMessageBatchHandleScheduler(handler MessageBatchHandler, config BatchMessageHandlerConfig) *messageBatchHandleScheduler {
-	if config.DelayThreshold == 0 {
-		config.DelayThreshold = DefaultMessageBatchHandlerConfig.DelayThreshold
-	}
-	if config.CountThreshold == 0 {
-		config.CountThreshold = DefaultMessageBatchHandlerConfig.CountThreshold
-	}
-	if config.ByteThreshold == 0 {
-		config.ByteThreshold = DefaultMessageBatchHandlerConfig.ByteThreshold
-	}
-	if config.NumGoroutines == 0 {
-		config.NumGoroutines = DefaultMessageBatchHandlerConfig.NumGoroutines
-	}
-	if config.BufferedByteLimit == 0 {
-		config.BufferedByteLimit = DefaultMessageBatchHandlerConfig.BufferedByteLimit
-	}
-
-	return &messageBatchHandleScheduler{
-		bundler: newBundler(handler, config),
-	}
-}
-
 type bundledMessage struct {
 	msg *pubsub.Message
-	err chan<- error
+	err chan error
 }
 
-func (m *messageBatchHandleScheduler) add(bm *bundledMessage) error {
-	msgSize := proto.Size(&pb.PubsubMessage{
-		Data:        bm.msg.Data,
-		Attributes:  bm.msg.Attributes,
-		MessageId:   bm.msg.ID,
-		OrderingKey: bm.msg.OrderingKey,
-	})
-	return m.bundler.Add(bm, msgSize)
+// NewBatchMessageHandler returns a MessageHandler that groups messages into batches handled by handler.
+// Each message's handling returns once the batch it belongs to has been handled.
+func NewBatchMessageHandler(handler MessageBatchHandler, config BatchMessageHandlerConfig) MessageHandler {
+	b := newBundler(handler, config)
+	return func(_ context.Context, msg *pubsub.Message) error {
+		bm := &bundledMessage{msg: msg, err: make(chan error, 1)}
+		size := proto.Size(&pb.PubsubMessage{
+			Data:        msg.Data,
+			Attributes:  msg.Attributes,
+			MessageId:   msg.ID,
+			OrderingKey: msg.OrderingKey,
+		})
+		if err := b.Add(bm, size); err != nil {
+			return err
+		}
+		return <-bm.err
+	}
 }
 
 func newBundler(handler MessageBatchHandler, config BatchMessageHandlerConfig) *bundler.Bundler {
-	b := bundler.NewBundler(&bundledMessage{}, newBundleHandler(handler))
-	b.HandlerLimit = config.NumGoroutines
-	b.DelayThreshold = config.DelayThreshold
-	b.BundleCountThreshold = config.CountThreshold
-	b.BundleByteThreshold = config.ByteThreshold
-	b.BufferedByteLimit = config.BufferedByteLimit
-
+	d := DefaultMessageBatchHandlerConfig
+	b := bundler.NewBundler(&bundledMessage{}, func(bundle any) {
+		handleBundle(handler, bundle.([]*bundledMessage))
+	})
+	b.DelayThreshold = cmp.Or(config.DelayThreshold, d.DelayThreshold)
+	b.BundleCountThreshold = cmp.Or(config.CountThreshold, d.CountThreshold)
+	b.BundleByteThreshold = cmp.Or(config.ByteThreshold, d.ByteThreshold)
+	b.HandlerLimit = cmp.Or(config.NumGoroutines, d.NumGoroutines)
+	b.BufferedByteLimit = cmp.Or(config.BufferedByteLimit, d.BufferedByteLimit)
 	return b
 }
 
-func newBundleHandler(handler MessageBatchHandler) func(bundle any) {
-	return func(bundle any) {
-		bundledMessages := bundle.([]*bundledMessage)
+func handleBundle(handler MessageBatchHandler, bundle []*bundledMessage) {
+	messages := make([]*pubsub.Message, len(bundle))
+	for i, bm := range bundle {
+		messages[i] = bm.msg
+	}
 
-		messages := make([]*pubsub.Message, 0, len(bundledMessages))
-		for _, bm := range bundledMessages {
-			messages = append(messages, bm.msg)
-		}
-
-		err := handler(messages)
-		if batchErr, ok := errors.AsType[BatchError](err); ok {
-			for _, bm := range bundledMessages {
-				bm.err <- batchErr[bm.msg.ID]
-			}
+	err := handler(messages)
+	batchErr, isBatchErr := errors.AsType[BatchError](err)
+	for _, bm := range bundle {
+		if isBatchErr {
+			bm.err <- batchErr[bm.msg.ID]
 		} else {
-			// For non-BatchError (including nil), send the same error to all messages
-			for _, bm := range bundledMessages {
-				bm.err <- err
-			}
+			bm.err <- err
 		}
 	}
 }
