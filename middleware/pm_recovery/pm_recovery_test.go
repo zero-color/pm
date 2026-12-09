@@ -18,18 +18,18 @@ func TestSubscriptionInterceptor(t *testing.T) {
 	t.Run("recovers with default recovery handler", func(t *testing.T) {
 		t.Parallel()
 		interceptor := SubscriptionInterceptor()
-		_ = interceptor(&pm.SubscriptionInfo{}, next)(context.Background(), &pubsub.Message{})
+		_ = interceptor(&pm.SubscriptionInfo{}, next)(t.Context(), &pubsub.Message{})
 	})
 
 	t.Run("recovers with custom recovery handler", func(t *testing.T) {
 		t.Parallel()
 
 		var called bool
-		opts := []Option{WithRecoveryHandler(func(ctx context.Context, p interface{}) {
+		opts := []Option{WithRecoveryHandler(func(ctx context.Context, p any) {
 			called = true
 		})}
 		interceptor := SubscriptionInterceptor(opts...)
-		_ = interceptor(&pm.SubscriptionInfo{}, next)(context.Background(), &pubsub.Message{})
+		_ = interceptor(&pm.SubscriptionInfo{}, next)(t.Context(), &pubsub.Message{})
 		if !called {
 			t.Error("The custom recovery handler is not called")
 		}
@@ -40,6 +40,6 @@ func TestSubscriptionInterceptor(t *testing.T) {
 
 		opts := []Option{WithDebugRecoveryHandler()}
 		interceptor := SubscriptionInterceptor(opts...)
-		_ = interceptor(&pm.SubscriptionInfo{}, next)(context.Background(), &pubsub.Message{})
+		_ = interceptor(&pm.SubscriptionInfo{}, next)(t.Context(), &pubsub.Message{})
 	})
 }

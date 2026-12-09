@@ -11,7 +11,7 @@ type options struct {
 
 type Option func(*options)
 
-func defaultRecoveryHandler(_ context.Context, p interface{}) {
+func defaultRecoveryHandler(_ context.Context, p any) {
 	log.Printf("%v\n", p)
 }
 
@@ -25,7 +25,7 @@ func WithRecoveryHandler(f RecoveryHandlerFunc) Option {
 // WithDebugRecoveryHandler customizes the stdout of a panic to be more human readable.
 func WithDebugRecoveryHandler() Option {
 	return func(o *options) {
-		o.recoveryHandlerFunc = func(ctx context.Context, p interface{}) {
+		o.recoveryHandlerFunc = func(ctx context.Context, p any) {
 			PrintPrettyStack(p)
 		}
 	}

@@ -97,7 +97,7 @@ func TestSubscriptionInterceptor(t *testing.T) {
 	}
 
 	callHandler := func(f pm.MessageHandler) {
-		_ = f(context.Background(), &pubsub.Message{ID: "message-id"})
+		_ = f(t.Context(), &pubsub.Message{ID: "message-id"})
 	}
 
 	t.Run("with default options", func(t *testing.T) {

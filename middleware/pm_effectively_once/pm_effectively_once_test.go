@@ -27,7 +27,7 @@ func TestSubscriptionInterceptor(t *testing.T) {
 	t.Run("when de-duplicate key exists in the attributes, RunInTx is called with the key", func(t *testing.T) {
 		mutexer := testMutexer{}
 		interceptor := SubscriptionInterceptor(&mutexer)
-		_ = interceptor(&pm.SubscriptionInfo{}, next)(context.Background(), &pubsub.Message{ID: "messageID", Attributes: map[string]string{DefaultDeduplicateKey: "test"}})
+		_ = interceptor(&pm.SubscriptionInfo{}, next)(t.Context(), &pubsub.Message{ID: "messageID", Attributes: map[string]string{DefaultDeduplicateKey: "test"}})
 		if got := mutexer.passedDeduplicateKey; got != "test" {
 			t.Errorf("TestSubscriptionInterceptor(): got: %v, want: %v", got, "test")
 		}
@@ -35,7 +35,7 @@ func TestSubscriptionInterceptor(t *testing.T) {
 	t.Run("when de-duplicate key does exist in the attributes, RunInTx is called with message id", func(t *testing.T) {
 		mutexer := testMutexer{}
 		interceptor := SubscriptionInterceptor(&mutexer)
-		_ = interceptor(&pm.SubscriptionInfo{}, next)(context.Background(), &pubsub.Message{ID: "messageID", Attributes: map[string]string{}})
+		_ = interceptor(&pm.SubscriptionInfo{}, next)(t.Context(), &pubsub.Message{ID: "messageID", Attributes: map[string]string{}})
 		if got := mutexer.passedDeduplicateKey; got != "messageID" {
 			t.Errorf("TestSubscriptionInterceptor(): got: %v, want: %v", got, "messageID")
 		}

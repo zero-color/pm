@@ -20,7 +20,7 @@ type MessageProducer func(ctx context.Context, msg string, err error, duration t
 
 // DefaultMessageProducer writes the default message
 func DefaultMessageProducer(ctx context.Context, msg string, err error, duration time.Duration) {
-	logger := ctxlogrus.Extract(ctx).WithFields(map[string]interface{}{
+	logger := ctxlogrus.Extract(ctx).WithFields(map[string]any{
 		"pubsub.time_ms": pm_logging.DurationToMilliseconds(duration),
 	})
 	if err != nil {

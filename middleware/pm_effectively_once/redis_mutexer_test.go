@@ -1,7 +1,6 @@
 package pm_effectively_once
 
 import (
-	"context"
 	"errors"
 	"os"
 	"testing"
@@ -19,7 +18,7 @@ func Test_redisMutexer_RunInTx(t *testing.T) {
 		t.Parallel()
 
 		mutexer := NewRedisMutexer(redisClient, randString(t, 20), 1*time.Hour)
-		err := mutexer.RunInTx(context.Background(), "test", func() error {
+		err := mutexer.RunInTx(t.Context(), "test", func() error {
 			return nil
 		})
 		if err != nil {
@@ -27,7 +26,7 @@ func Test_redisMutexer_RunInTx(t *testing.T) {
 		}
 
 		var processed bool
-		err = mutexer.RunInTx(context.Background(), "test", func() error {
+		err = mutexer.RunInTx(t.Context(), "test", func() error {
 			processed = true
 			return nil
 		})
@@ -43,7 +42,7 @@ func Test_redisMutexer_RunInTx(t *testing.T) {
 		t.Parallel()
 
 		mutexer := NewRedisMutexer(redisClient, randString(t, 20), 1*time.Hour)
-		err := mutexer.RunInTx(context.Background(), "test", func() error {
+		err := mutexer.RunInTx(t.Context(), "test", func() error {
 			return errors.New("test")
 		})
 		if err == nil {
@@ -51,7 +50,7 @@ func Test_redisMutexer_RunInTx(t *testing.T) {
 		}
 
 		var processed bool
-		err = mutexer.RunInTx(context.Background(), "test", func() error {
+		err = mutexer.RunInTx(t.Context(), "test", func() error {
 			processed = true
 			return nil
 		})

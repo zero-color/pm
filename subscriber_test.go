@@ -47,7 +47,6 @@ func TestNewSubscriber(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			// Note: DeepEqual comparison is skipped for complex client objects
@@ -62,7 +61,7 @@ func TestNewSubscriber(t *testing.T) {
 func TestSubscriber_HandleSubscriptionFunc(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	ts := NewTestServer(ctx, t)
 	defer ts.Close()
 
@@ -117,7 +116,6 @@ func TestSubscriber_HandleSubscriptionFunc(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			if err := tt.subscriber.HandleSubscriptionFunc(tt.args.subscription, tt.args.f); (err != nil) != tt.wantErr {
@@ -136,7 +134,7 @@ func TestSubscriber_HandleSubscriptionFunc(t *testing.T) {
 func TestSubscriber_HandleSubscriptionFuncMap(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	ts := NewTestServer(ctx, t)
 	defer ts.Close()
 
@@ -178,7 +176,6 @@ func TestSubscriber_HandleSubscriptionFuncMap(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			if err := tt.subscriber.HandleSubscriptionFuncMap(tt.args.funcMap); (err != nil) != tt.wantErr {
@@ -197,7 +194,7 @@ func TestSubscriber_HandleSubscriptionFuncMap(t *testing.T) {
 func TestSubscriber_Run(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	ts := NewTestServer(ctx, t)
 	defer ts.Close()
 
@@ -251,12 +248,12 @@ func TestSubscriber_Run(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	subscriber.Run(context.Background())
+	subscriber.Run(t.Context())
 
 	var publishCount int64 = 2
-	for i := 0; i < int(publishCount); i++ {
+	for range publishCount {
 		wg.Add(1)
-		ctx := context.Background()
+		ctx := t.Context()
 		_, err := publisher.Publish(ctx, &pubsub.Message{Data: []byte("test")}).Get(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -273,7 +270,7 @@ func TestSubscriber_Run(t *testing.T) {
 func TestSubscriber_Close(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	ts := NewTestServer(ctx, t)
 	defer ts.Close()
 
@@ -307,7 +304,7 @@ func TestSubscriber_Close(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	subscriber.Run(context.Background())
+	subscriber.Run(t.Context())
 	subscriber.Close()
 
 	if _, err := publisher.Publish(ctx, &pubsub.Message{Data: []byte("test")}).Get(ctx); err != nil {

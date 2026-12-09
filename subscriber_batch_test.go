@@ -1,7 +1,6 @@
 package pm
 
 import (
-	"context"
 	"errors"
 	"testing"
 	"time"
@@ -58,10 +57,10 @@ func Test_MessageBatchHandler(t *testing.T) {
 
 		eg := errgroup.Group{}
 		eg.Go(func() error {
-			return msgHandler(context.Background(), &pubsub.Message{})
+			return msgHandler(t.Context(), &pubsub.Message{})
 		})
 		eg.Go(func() error {
-			return msgHandler(context.Background(), &pubsub.Message{})
+			return msgHandler(t.Context(), &pubsub.Message{})
 		})
 		if err := eg.Wait(); err != nil {
 			t.Errorf("Error() = %v, want %v", err, nil)
@@ -85,13 +84,13 @@ func Test_MessageBatchHandler(t *testing.T) {
 
 		eg := errgroup.Group{}
 		eg.Go(func() error {
-			if err := msgHandler(context.Background(), &pubsub.Message{}); err == nil {
+			if err := msgHandler(t.Context(), &pubsub.Message{}); err == nil {
 				t.Errorf("Error() = %v, want %v", err, expectedError)
 			}
 			return nil
 		})
 		eg.Go(func() error {
-			if err := msgHandler(context.Background(), &pubsub.Message{}); err == nil {
+			if err := msgHandler(t.Context(), &pubsub.Message{}); err == nil {
 				t.Errorf("Error() = %v, want %v", err, expectedError)
 			}
 			return nil
@@ -118,13 +117,13 @@ func Test_MessageBatchHandler(t *testing.T) {
 
 		eg := errgroup.Group{}
 		eg.Go(func() error {
-			if err := msgHandler(context.Background(), &pubsub.Message{ID: "1"}); err != wantErr {
+			if err := msgHandler(t.Context(), &pubsub.Message{ID: "1"}); err != wantErr {
 				t.Errorf("Error() = %v, want %v", err, wantErr)
 			}
 			return nil
 		})
 		eg.Go(func() error {
-			if err := msgHandler(context.Background(), &pubsub.Message{ID: "2"}); err != nil {
+			if err := msgHandler(t.Context(), &pubsub.Message{ID: "2"}); err != nil {
 				t.Errorf("Error() = %v, want %v", err, nil)
 			}
 			return nil
@@ -188,7 +187,7 @@ func Test_newMessageBatchHandleScheduler(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := newMessageBatchHandleScheduler(tt.args.handler, tt.args.config)
-			if diff := cmp.Diff(got.bundler, tt.wantBundler, cmpopts.IgnoreUnexported(*got.bundler)); diff != "" {
+			if diff := cmp.Diff(got.bundler, tt.wantBundler, cmpopts.IgnoreUnexported(bundler.Bundler{})); diff != "" {
 				t.Errorf("newMessageBatchHandleScheduler() = (-want +got):\n%s", diff)
 			}
 		})

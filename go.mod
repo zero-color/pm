@@ -1,6 +1,6 @@
 module github.com/zero-color/pm
 
-go 1.24.0
+go 1.27.0
 
 require (
 	cloud.google.com/go/datastore v1.21.0

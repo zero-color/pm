@@ -135,8 +135,8 @@ func newBundler(handler MessageBatchHandler, config BatchMessageHandlerConfig) *
 	return b
 }
 
-func newBundleHandler(handler MessageBatchHandler) func(bundle interface{}) {
-	return func(bundle interface{}) {
+func newBundleHandler(handler MessageBatchHandler) func(bundle any) {
+	return func(bundle any) {
 		bundledMessages := bundle.([]*bundledMessage)
 
 		messages := make([]*pubsub.Message, 0, len(bundledMessages))
@@ -145,8 +145,7 @@ func newBundleHandler(handler MessageBatchHandler) func(bundle interface{}) {
 		}
 
 		err := handler(messages)
-		var batchErr BatchError
-		if errors.As(err, &batchErr) {
+		if batchErr, ok := errors.AsType[BatchError](err); ok {
 			for _, bm := range bundledMessages {
 				bm.err <- batchErr[bm.msg.ID]
 			}
