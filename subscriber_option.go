@@ -9,23 +9,9 @@ type SubscriberOption interface {
 	apply(*subscriberOptions)
 }
 
-type subscriberOptionFunc struct {
-	f func(*subscriberOptions)
-}
-
-func (s *subscriberOptionFunc) apply(so *subscriberOptions) {
-	s.f(so)
-}
-
-func newSubscriberOptionFunc(f func(*subscriberOptions)) *subscriberOptionFunc {
-	return &subscriberOptionFunc{
-		f: f,
-	}
-}
-
 // WithSubscriptionInterceptor sets subscriber interceptors.
 func WithSubscriptionInterceptor(interceptors ...SubscriptionInterceptor) SubscriberOption {
-	return newSubscriberOptionFunc(func(so *subscriberOptions) {
+	return optionFunc[subscriberOptions](func(so *subscriberOptions) {
 		so.subscriptionInterceptors = interceptors
 	})
 }

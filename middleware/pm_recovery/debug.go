@@ -12,7 +12,7 @@ import (
 // PrintPrettyStack prints readable stack trace
 // Ported from chi's implementation, source:
 // https://github.com/go-chi/chi/blob/7dbe9a0bd10f03c7841d0374af79d7fa32769a9f/middleware/recoverer.go#L52
-func PrintPrettyStack(p interface{}) {
+func PrintPrettyStack(p any) {
 	debugStack := debug.Stack()
 	s := prettyStack{}
 	out, err := s.parse(debugStack, p)
@@ -27,7 +27,7 @@ func PrintPrettyStack(p interface{}) {
 type prettyStack struct {
 }
 
-func (s prettyStack) parse(debugStack []byte, rvr interface{}) ([]byte, error) {
+func (s prettyStack) parse(debugStack []byte, rvr any) ([]byte, error) {
 	var err error
 	useColor := true
 	buf := &bytes.Buffer{}

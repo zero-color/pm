@@ -101,7 +101,7 @@ Each middleware package typically exports either `PublishInterceptor()` or `Subs
 
 ## Development Notes
 
-- The library requires Go 1.21 or later
+- The library requires Go 1.27 or later
 - Core tests use `pstest` for in-memory Pub/Sub testing (no external dependencies)
 - Middleware tests for `pm_effectively_once` require Datastore emulator and Redis (via Docker)
 - The `pm_effectively_once` middleware requires either Redis, Datastore, or can use in-memory storage for deduplication

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"sync"
 	"testing"
 	"time"
 
@@ -55,7 +54,7 @@ func TestNewPublisher(t *testing.T) {
 func TestPublisher_Publish(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	ts := NewTestServer(ctx, t)
 	defer ts.Close()
 
@@ -93,7 +92,7 @@ func TestPublisher_Publish(t *testing.T) {
 		{
 			name:      "Publish message",
 			publisher: NewPublisher(ts.Client),
-			args:      args{ctx: context.Background(), publisher: publisher, m: &pubsub.Message{Data: []byte("test")}},
+			args:      args{ctx: t.Context(), publisher: publisher, m: &pubsub.Message{Data: []byte("test")}},
 			wantData:  "test",
 		},
 		{
@@ -109,7 +108,7 @@ func TestPublisher_Publish(t *testing.T) {
 					return next(ctx, publisher, m)
 				}
 			})),
-			args:     args{ctx: context.Background(), publisher: publisher, m: &pubsub.Message{Data: []byte("test")}},
+			args:     args{ctx: t.Context(), publisher: publisher, m: &pubsub.Message{Data: []byte("test")}},
 			wantData: "overwritten by last interceptor",
 		},
 	}
@@ -119,23 +118,17 @@ func TestPublisher_Publish(t *testing.T) {
 				t.Errorf("Publish() = %v, want %v", err, tt.wantErr)
 			}
 			if !tt.wantErr {
-				wg := sync.WaitGroup{}
-				wg.Add(1)
 				ctx, cancel := context.WithTimeout(tt.args.ctx, 3*time.Second)
-				go func() {
-					defer wg.Done()
-					err := subscriber.Receive(ctx, func(ctx context.Context, m *pubsub.Message) {
-						m.Ack()
-						if string(m.Data) != tt.wantData {
-							t.Errorf("publish() gotData = %v, want %v", string(m.Data), tt.wantData)
-						}
-					})
-					if err != nil {
-						t.Fatal(err)
+				defer cancel()
+				err := subscriber.Receive(ctx, func(ctx context.Context, m *pubsub.Message) {
+					m.Ack()
+					if string(m.Data) != tt.wantData {
+						t.Errorf("publish() gotData = %v, want %v", string(m.Data), tt.wantData)
 					}
-				}()
-				wg.Wait()
-				cancel()
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
 		})
 	}

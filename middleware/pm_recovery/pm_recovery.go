@@ -9,7 +9,7 @@ import (
 
 // RecoveryHandlerFunc is a function that recovers from the panic `p`.
 // The context can be used to extract metadata and context values.
-type RecoveryHandlerFunc func(ctx context.Context, p interface{})
+type RecoveryHandlerFunc func(ctx context.Context, p any)
 
 // SubscriptionInterceptor recover panic.
 func SubscriptionInterceptor(opt ...Option) pm.SubscriptionInterceptor {

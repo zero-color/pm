@@ -2,6 +2,7 @@ package pm
 
 import (
 	"context"
+	"slices"
 
 	"cloud.google.com/go/pubsub/v2"
 )
@@ -34,8 +35,8 @@ func NewPublisher(pubsubClient *pubsub.Client, opt ...PublisherOption) *Publishe
 // Publish publishes Pub/Sub message with applying middlewares
 func (p *Publisher) Publish(ctx context.Context, publisher *pubsub.Publisher, m *pubsub.Message) *pubsub.PublishResult {
 	last := publish
-	for i := len(p.opts.publishInterceptors) - 1; i >= 0; i-- {
-		last = p.opts.publishInterceptors[i](last)
+	for _, interceptor := range slices.Backward(p.opts.publishInterceptors) {
+		last = interceptor(last)
 	}
 	return last(ctx, publisher, m)
 }
