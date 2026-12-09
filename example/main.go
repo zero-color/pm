@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"cloud.google.com/go/pubsub/v2"
 	"github.com/zero-color/pm"
@@ -19,36 +20,32 @@ import (
 
 func main() {
 	logger, _ := zap.NewProduction()
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	pubsubClient, err := pubsub.NewClient(ctx, "pm-example")
 	if err != nil {
 		logger.Fatal("initialize pubsub client failed", zap.Error(err))
 	}
 	defer pubsubClient.Close()
 
-	pubsubPublisher := pm.NewPublisher(
-		pubsubClient,
+	publisher := pm.NewPublisher(
 		pm.WithPublishInterceptor(
 			pm_attributes.PublishInterceptor(map[string]string{"key": "value"}),
 		),
 	)
 
-	pubsubSubscriber := pm.NewSubscriber(
-		pubsubClient,
+	subscriber := pm.NewSubscriber(
 		pm.WithSubscriptionInterceptor(
 			pm_zap.SubscriptionInterceptor(logger),
 			pm_autoack.SubscriptionInterceptor(),
 			pm_recovery.SubscriptionInterceptor(pm_recovery.WithDebugRecoveryHandler()),
 		),
 	)
-	defer pubsubSubscriber.Close()
-
-	sub := pubsubClient.Subscriber("example-topic-sub")
-	batchSub := pubsubClient.Subscriber("example-topic-batch-sub")
-	err = pubsubSubscriber.HandleSubscriptionFuncMap(map[*pubsub.Subscriber]pm.MessageHandler{
-		sub: exampleSubscriptionHandler,
-		batchSub: pm.NewBatchMessageHandler(exampleSubscriptionBatchHandler, pm.BatchMessageHandlerConfig{
-			DelayThreshold:    100,
+	err = subscriber.HandleSubscriptionFuncMap(map[*pubsub.Subscriber]pm.MessageHandler{
+		pubsubClient.Subscriber("example-topic-sub"): exampleSubscriptionHandler,
+		pubsubClient.Subscriber("example-topic-batch-sub"): pm.NewBatchMessageHandler(exampleSubscriptionBatchHandler, pm.BatchMessageHandlerConfig{
+			DelayThreshold:    100 * time.Millisecond,
 			CountThreshold:    1000,
 			ByteThreshold:     1e6,
 			BufferedByteLimit: 1e8,
@@ -58,20 +55,12 @@ func main() {
 		logger.Fatal("register subscription failed", zap.Error(err))
 	}
 
-	pubsubSubscriber.Run(ctx)
-	defer pubsubSubscriber.Close()
+	publisher.Publish(ctx, pubsubClient.Publisher("example-topic"), &pubsub.Message{Data: []byte("test")})
 
-	pubsubPublisher.Publish(
-		ctx,
-		pubsubClient.Publisher("example-topic"),
-		&pubsub.Message{
-			Data: []byte("test"),
-		},
-	)
-
-	c := make(chan os.Signal, 1)
-	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
-	<-c
+	// Run blocks until ctx is canceled by a signal.
+	if err := subscriber.Run(ctx); err != nil {
+		logger.Fatal("subscription failed", zap.Error(err))
+	}
 }
 
 func exampleSubscriptionHandler(ctx context.Context, m *pubsub.Message) error {
@@ -98,6 +87,8 @@ func exampleSubscriptionBatchHandler(messages []*pubsub.Message) error {
 			fmt.Println(dataStr)
 		}
 	}
-
+	if len(batchErr) == 0 {
+		return nil
+	}
 	return batchErr
 }

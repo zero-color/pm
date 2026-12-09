@@ -4,14 +4,13 @@ type publisherOptions struct {
 	publishInterceptors []PublishInterceptor
 }
 
-// PublisherOption is a option to change publisher configuration.
-type PublisherOption interface {
-	apply(*publisherOptions)
-}
+// PublisherOption configures a Publisher.
+type PublisherOption func(*publisherOptions)
 
 // WithPublishInterceptor sets publish interceptors.
+// The first interceptor is the outermost one.
 func WithPublishInterceptor(interceptors ...PublishInterceptor) PublisherOption {
-	return optionFunc[publisherOptions](func(po *publisherOptions) {
-		po.publishInterceptors = interceptors
-	})
+	return func(o *publisherOptions) {
+		o.publishInterceptors = interceptors
+	}
 }
